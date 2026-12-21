@@ -1,0 +1,5 @@
+.env
+state.json
+state.tmp
+cineplex_alert.log
+__pycache__/

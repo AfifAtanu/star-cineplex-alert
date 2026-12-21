@@ -1,0 +1,31 @@
+# Star Cineplex alert settings.
+# Changes apply on the next check, so you don't need to restart the bot.
+# Run `python cineplex_alert.py --list` to see branch codes and current movies.
+
+# Movies to watch. Part of the title is enough, in English or Bangla; case,
+# spaces and dashes don't matter ("spiderman" matches "Spider-Man: Brand New Day").
+# Leave empty to be alerted about every movie.
+movies = ["Avengers: Doomsday"]
+# movies = ["Spider-Man", "Avengers"]
+
+# Branches, by code: BSC Bashundhara City, SKS Mohakhali, CPU Uttara,
+# SS Dhanmondi, SNY Mirpur, BMM Bijoy Shoroni, NRG Narayanganj,
+# BLI Bali Arcade (Ctg), FLS Finlay Square (Ctg). Empty = all branches.
+branches = []
+# branches = ["BSC", "SKS"]
+
+# Formats, e.g. ["3D"]. Empty = any format.
+formats = []
+
+# Seconds between checks. 30 is the minimum.
+interval_seconds = 60
+
+[alerts]
+new_dates = true     # a later day opens for booking, e.g. 25 Dec after 24 Dec (the "ticket drop")
+extra_shows = false  # more shows added to days already on sale (noisy: the site adds these all day)
+new_movies = true    # a matching movie gets listed on the site
+now_showing = true   # a matching movie moves from Coming Soon to Now Showing
+
+[notify]
+desktop = true       # Windows notification on this PC
+telegram = true      # needs TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env
