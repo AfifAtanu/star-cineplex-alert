@@ -2,10 +2,13 @@
 # Changes apply on the next check, so you don't need to restart the bot.
 # Run `python cineplex_alert.py --list` to see branch codes and current movies.
 
+# Master switch. false = keep checking quietly, but send no alerts.
+enabled = true
+
 # Movies to watch. Part of the title is enough, in English or Bangla; case,
 # spaces and dashes don't matter ("spiderman" matches "Spider-Man: Brand New Day").
 # Leave empty to be alerted about every movie.
-movies = ["Avengers: Doomsday"]
+movies = []
 # movies = ["Spider-Man", "Avengers"]
 
 # Branches, by code: BSC Bashundhara City, SKS Mohakhali, CPU Uttara,
@@ -16,6 +19,12 @@ branches = []
 
 # Formats, e.g. ["3D"]. Empty = any format.
 formats = []
+
+# Only these days, e.g. ["2026-12-31"]. Empty = any day.
+dates = []
+
+# Branches to leave out of the app's On sale page. Alerts don't use this.
+hide_branches = []
 
 # Seconds between checks. 30 is the minimum.
 interval_seconds = 60
@@ -29,3 +38,4 @@ now_showing = true   # a matching movie moves from Coming Soon to Now Showing
 [notify]
 desktop = true       # Windows notification on this PC
 telegram = true      # needs TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env
+email = true         # needs RESEND_API_KEY and EMAIL_TO in .env (free key at resend.com)

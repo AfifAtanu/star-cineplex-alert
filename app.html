@@ -1,0 +1,556 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Star Cineplex Alert</title>
+<link rel="icon" href="/app.ico">
+<style>
+  :root {
+    color-scheme: light dark;
+    --page: #e9edf2; --card: #ffffff; --sunk: #f3f5f8; --line: #d3dae3;
+    --ink: #17233b; --soft: #55627a; --red: #c4122f; --on: #13795b; --warn-bg: #fdf0d5; --warn: #7a4a00;
+    --display: Bahnschrift, "Segoe UI Variable Display", "Segoe UI", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page: #141b29; --card: #1d2637; --sunk: #263145; --line: #38455d;
+      --ink: #e8edf5; --soft: #a3b0c6; --red: #ff6b7d; --on: #3fbf95; --warn-bg: #3d3118; --warn: #f3cf8b;
+    }
+  }
+  :root[data-theme=light] { color-scheme: light; --page: #e9edf2; --card: #ffffff; --sunk: #f3f5f8; --line: #d3dae3; --ink: #17233b; --soft: #55627a; --red: #c4122f; --on: #13795b; --warn-bg: #fdf0d5; --warn: #7a4a00; }
+  :root[data-theme=dark] { color-scheme: dark; --page: #141b29; --card: #1d2637; --sunk: #263145; --line: #38455d; --ink: #e8edf5; --soft: #a3b0c6; --red: #ff6b7d; --on: #3fbf95; --warn-bg: #3d3118; --warn: #f3cf8b; }
+  * { box-sizing: border-box; }
+  .phone .pc-only { display: none; }
+  .phone .btn, .phone .chip, .phone .time, .phone .seg button { min-height: 38px; }
+  .phone input, .phone select.field, .phone .finder select.field { font-size: 16px; }  /* smaller makes iPhones zoom in */
+  .phone .movies { max-height: 55vh; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.45 "Segoe UI Variable Text", "Segoe UI", sans-serif; }
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  button:disabled { cursor: default; opacity: .55; }
+  :focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 0 24px; }
+  h1, h2 { font-family: var(--display); font-weight: 600; margin: 0; }
+  h1 { font-size: 24px; }
+  h2 { font-size: 18px; }
+  .soft { color: var(--soft); }
+  .small { font-size: 13px; }
+
+  header.wrap { padding-top: 22px; }
+  .top { display: flex; align-items: center; gap: 16px; justify-content: space-between; }
+  .master { display: flex; align-items: center; gap: 12px; font-weight: 600; }
+  .summary { margin: 10px 0 0; max-width: 72ch; font-size: 16px; text-wrap: pretty; }
+  .status { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 6px; }
+  .link { background: none; border: 0; padding: 2px 0; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+
+  nav { display: flex; gap: 24px; margin-top: 18px; border-bottom: 1px solid var(--line); }
+  nav button { background: none; border: 0; border-bottom: 3px solid transparent; padding: 8px 0 9px; color: var(--soft); font-weight: 600; }
+  nav button[aria-selected=true] { color: var(--ink); border-color: var(--red); }
+
+  main.wrap { padding-top: 20px; padding-bottom: 40px; }
+  .cols { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+  .stack { display: grid; gap: 20px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; }
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+
+  .seg { display: inline-flex; background: var(--sunk); border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
+  .seg button { border: 0; background: none; padding: 5px 13px; border-radius: 6px; color: var(--soft); }
+  .seg button[aria-pressed=true] { background: var(--ink); color: var(--card); }
+
+  .switch { flex: none; width: 44px; height: 24px; border-radius: 12px; border: 0; background: var(--soft); padding: 0; position: relative; }
+  .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: left .12s; }
+  .switch[aria-checked=true] { background: var(--on); }
+  .switch[aria-checked=true]::after { left: 23px; }
+  @media (prefers-reduced-motion: reduce) { .switch::after { transition: none; } }
+
+  .row { display: flex; justify-content: space-between; gap: 16px; align-items: center; padding: 11px 0; border-top: 1px solid var(--line); }
+  .rows { margin-top: 12px; }
+  .rows > .row:last-child { padding-bottom: 0; }
+  .row strong { font-weight: 600; display: block; }
+
+  .field { width: 100%; background: var(--sunk); border: 1px solid var(--line); border-radius: 7px; padding: 8px 11px; }
+  .field::placeholder { color: var(--soft); opacity: 1; }
+  select.field { width: auto; padding: 5px 8px; }
+  .btn { background: var(--card); border: 1px solid var(--line); border-radius: 7px; padding: 5px 12px; white-space: nowrap; }
+  .btn:hover:not(:disabled) { border-color: var(--soft); }
+  .btn.main { background: var(--ink); color: var(--card); border-color: var(--ink); }
+
+  .picker { margin-top: 14px; }
+  .movies { margin-top: 10px; max-height: 348px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; }
+  .movie { display: flex; align-items: center; gap: 12px; padding: 7px 12px; cursor: pointer; }
+  .movie + .movie { border-top: 1px solid var(--line); }
+  .movie:hover { background: var(--sunk); }
+  .movie img, .noposter { width: 34px; height: 48px; object-fit: cover; border-radius: 3px; background: var(--sunk); flex: none; }
+  .movie .name { flex: 1; min-width: 0; }
+  input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--on); flex: none; margin: 0; }
+  .add { padding: 12px; }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { border: 1px solid var(--line); background: var(--sunk); border-radius: 7px; padding: 5px 11px; text-align: left; }
+  .chip[aria-pressed=true] { background: var(--ink); color: var(--card); border-color: var(--ink); }
+  .hint { margin: 10px 0 0; }
+  .note { background: var(--warn-bg); color: var(--warn); border-radius: 7px; padding: 9px 12px; margin: 12px 0 0; }
+
+  .setup { padding: 0 0 12px; display: grid; gap: 10px; }
+  .setup label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; }
+  .setup .field { font-weight: 400; font-size: 15px; }
+  .acts { display: flex; gap: 8px; align-items: center; }
+
+  .finder { display: grid; gap: 14px; }
+  .finder .pair { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .finder label, .finder .lab { display: grid; gap: 5px; font-size: 13px; font-weight: 600; }
+  .finder select.field { width: 100%; font-size: 15px; font-weight: 400; padding: 8px 10px; }
+  .finder .chips { font-size: 15px; font-weight: 400; }
+  .count { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin: 20px 0 0; }
+  .group { margin-top: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+  .group > h2 { position: sticky; top: 0; z-index: 1; background: var(--ink); color: var(--card); border-radius: 9px 9px 0 0; padding: 11px 20px; font-size: 20px; display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+  .group > h2 span { font: 13px "Segoe UI", sans-serif; white-space: nowrap; }
+  .sub { padding: 16px 20px 18px; }
+  .sub + .sub { border-top: 1px solid var(--line); }
+  .sub h3 { margin: 0; font-size: 17px; font-weight: 600; display: flex; align-items: center; gap: 12px; }
+  .sub h3 img { width: 34px; height: 48px; object-fit: cover; border-radius: 3px; }
+  .place { padding: 10px 0; display: grid; grid-template-columns: 225px 1fr; gap: 16px; align-items: start; }
+  .place + .place { border-top: 1px solid var(--line); }
+  .sub .place:last-child { padding-bottom: 0; }
+  .place strong { font-weight: 600; display: block; }
+  .halls { display: grid; gap: 10px; }
+  .hall { display: grid; grid-template-columns: 170px 1fr; gap: 14px; align-items: start; }
+  .hall b { font-weight: 600; }
+  .tier { display: inline-block; margin-left: 4px; padding: 0 7px; border: 1px solid var(--line); border-radius: 5px; font-size: 13px; color: var(--soft); }
+  .tier.top { background: var(--red); border-color: var(--red); color: var(--card); font-weight: 600; }
+  .where summary { cursor: pointer; font-weight: 600; width: fit-content; }
+  .city { display: grid; grid-template-columns: 130px 1fr; gap: 12px; align-items: start; margin-top: 12px; }
+  .time { border: 1px solid var(--line); background: var(--card); border-radius: 6px; padding: 4px 10px; }
+  .time:hover { border-color: var(--red); }
+  .time b { font-weight: 600; }
+  .event { display: grid; grid-template-columns: 130px 1fr auto; gap: 16px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); }
+  .event:first-child { border-top: 0; padding-top: 0; }
+  .event strong { display: block; font-weight: 600; }
+
+  #say { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: var(--ink); color: var(--card); padding: 10px 18px; border-radius: 8px; max-width: min(90vw, 560px); visibility: hidden; }
+  #say.show-it { visibility: visible; }
+  @media (max-width: 820px) {
+    .cols { grid-template-columns: minmax(0, 1fr); }
+    .wrap { padding-left: 16px; padding-right: 16px; }
+    .finder .pair { grid-template-columns: 1fr; }
+    .place, .event, .city, .hall { grid-template-columns: 1fr; gap: 6px; }
+    .event .btn { justify-self: start; }
+  }
+</style>
+</head>
+<body>
+<header class="wrap">
+  <div class="top">
+    <h1>Star Cineplex Alert</h1>
+    <div class="master"><span id="masterLabel">Alerts</span><button class="switch" id="master" role="switch" aria-checked="false" aria-label="All alerts"></button></div>
+  </div>
+  <p class="summary" id="summary">Loading…</p>
+  <div class="status small soft"><span id="status"></span><button class="link pc-only" id="checkNow">Check now</button></div>
+  <p class="note" id="problem" role="alert" hidden></p>
+  <nav role="tablist">
+    <button role="tab" data-tab="settings" aria-selected="true">Alert settings</button>
+    <button role="tab" data-tab="sale" aria-selected="false" id="saleTab">On sale now</button>
+    <button role="tab" data-tab="history" aria-selected="false">Recent alerts</button>
+  </nav>
+</header>
+
+<main class="wrap">
+  <div id="settings" class="cols">
+    <div class="stack">
+      <section class="card">
+        <div class="head"><h2>Movies</h2><div class="seg" id="movieMode"></div></div>
+        <div class="picker" id="moviePicker" hidden>
+          <input class="field" id="search" type="search" placeholder="Search, or type a movie that isn't listed yet" aria-label="Search movies" autocomplete="off">
+          <div class="movies" id="movieList"></div>
+        </div>
+      </section>
+      <section class="card">
+        <div class="head"><h2>Branches</h2><div class="seg" id="branchMode"></div></div>
+        <div class="picker" id="branchPicker" hidden><div class="chips" id="branchList"></div></div>
+      </section>
+      <section class="card">
+        <div class="head"><h2>Show days</h2><div class="seg" id="dateMode"></div></div>
+        <div class="picker" id="datePicker" hidden>
+          <div class="chips" id="dateList"></div>
+          <div class="acts" style="margin-top:12px"><input class="field" style="width:auto" type="date" id="dateInput" aria-label="Another day"><button class="btn" id="dateAdd">Add this day</button></div>
+          <p class="hint small soft">You get one alert for each day you pick, as soon as it opens for booking.</p>
+        </div>
+      </section>
+      <section class="card">
+        <div class="head"><h2>Format</h2><div class="seg" id="formatMode"></div></div>
+      </section>
+    </div>
+
+    <div class="stack">
+      <section class="card">
+        <h2>Alert me when</h2>
+        <div class="rows" id="alertRows"></div>
+      </section>
+      <section class="card">
+        <h2>Send alerts to</h2>
+        <div class="rows">
+          <div id="ch-desktop" class="pc-only"></div>
+          <div id="ch-telegram"></div>
+          <form class="setup" id="setup-telegram" hidden>
+            <label>Bot token from @BotFather<input class="field" type="password" name="TELEGRAM_BOT_TOKEN" autocomplete="off"></label>
+            <label>Chat id<input class="field" name="TELEGRAM_CHAT_ID" autocomplete="off"></label>
+            <div class="acts"><button class="btn main">Save</button><span class="small soft">Separate several chats with commas.</span></div>
+          </form>
+          <div id="ch-email" class="pc-only"></div>
+          <form class="setup" id="setup-email" hidden>
+            <label>Send to<input class="field" name="EMAIL_TO" autocomplete="off"></label>
+            <label>Resend API key<input class="field" type="password" name="RESEND_API_KEY" autocomplete="off"></label>
+            <label>Send from (optional)<input class="field" name="EMAIL_FROM" placeholder="onboarding@resend.dev" autocomplete="off"></label>
+            <div class="acts"><button class="btn main">Save</button></div>
+            <span class="small soft">Without your own domain in Resend, emails only reach the address you signed up to Resend with.</span>
+          </form>
+        </div>
+      </section>
+      <section class="card">
+        <h2 id="pcTitle">This PC</h2>
+        <div class="rows" id="pcRows"></div>
+      </section>
+    </div>
+  </div>
+  <div id="sale" hidden>
+    <section class="card finder">
+      <div class="lab">Day<div class="chips" id="saleDays"></div></div>
+      <div class="pair">
+        <label>Movie<select class="field" id="saleMovie"></select></label>
+        <label>Location<select class="field" id="saleBranch"></select></label>
+        <label>Hall type<select class="field" id="saleTier"></select></label>
+      </div>
+      <details class="where"><summary id="whereLabel"></summary><div id="whereList"></div></details>
+    </section>
+    <div class="count"><span id="saleCount" role="status"></span><div class="acts"><span class="small soft">Group by</span><div class="seg" id="saleGroup"></div></div></div>
+    <div id="saleList"></div>
+  </div>
+  <div id="history" class="card" hidden></div>
+</main>
+<div id="say" role="status"></div>
+
+<script>
+// The same page runs in the PC app and, served by cineplex_cloud.py, inside Telegram.
+const PHONE = document.documentElement.classList.contains("phone"), tg = window.Telegram?.WebApp;
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let S = null, edits = 0, sayTimer, offline = false, quitting = false;
+const picking = {movies: false, branches: false, dates: false};  // "Only some" chosen, nothing ticked yet
+const drawn = {};
+
+// Redraw only what changed, and keep keyboard focus where it was.
+function draw(id, html) {
+  if (drawn[id] === html) return;
+  drawn[id] = html;
+  const el = $(id), at = el.contains(document.activeElement) ? document.activeElement.dataset.k : null, top = el.scrollTop;
+  el.innerHTML = html;
+  el.scrollTop = top;
+  if (at) [...el.querySelectorAll("[data-k]")].find(x => x.dataset.k === at)?.focus({preventScroll: true});
+}
+function say(text) {
+  $("say").textContent = text;
+  $("say").classList.add("show-it");
+  clearTimeout(sayTimer);
+  sayTimer = setTimeout(() => $("say").classList.remove("show-it"), 4500);
+}
+async function call(path, body) {
+  const headers = PHONE ? {"X-Telegram-Init-Data": tg?.initData || ""} : {"X-Cineplex-App": "1"};
+  const opts = body ? {method: "POST", headers: {...headers, "Content-Type": "application/json"}, body: JSON.stringify(body)} : {headers};
+  let res;
+  try { res = await fetch(path, opts); } catch { offline = true; throw new Error(PHONE ? "Can't connect. Check your internet and try again." : "The checker isn't running. Open Star Cineplex Alert again from the Start menu."); }
+  offline = false;
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error);
+  return data;
+}
+async function change(path, body, done) {
+  const mine = ++edits;
+  try {
+    const data = await call(path, body);
+    if (mine === edits) S = data;
+    if (done) say(done);
+  } catch (e) {
+    say(e.message);
+    for (const k in drawn) delete drawn[k];  // put ticks back to what's really saved
+  }
+  render();
+}
+async function refresh() {
+  if (quitting) return;
+  const mine = edits;
+  try {
+    const data = await call("/api/state");
+    if (mine === edits) S = data;
+    problem("");
+  } catch (e) { problem(e.message); }
+  render();
+}
+function problem(text) { $("problem").textContent = text; $("problem").hidden = !text; }
+
+const day = iso => new Date(iso + "T00:00").toLocaleDateString("en-GB", {weekday: "short", day: "numeric", month: "short"});
+const list = a => a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a.at(-1);
+const seg = (kind, options, current) => options.map(([v, label]) =>
+  `<button type="button" data-seg="${kind}" data-v="${v}" data-k="${kind}${v}" aria-pressed="${v === current}">${label}</button>`).join("");
+const sw = (act, on, label, off = false) =>
+  `<button type="button" class="switch" role="switch" data-act="${act}" data-k="${act}" aria-checked="${on}" aria-label="${esc(label)}" ${off ? "disabled" : ""}></button>`;
+
+const ALERTS = [
+  ["new_dates", "A new day opens for booking", "For example, 31 Dec goes on sale"],
+  ["extra_shows", "More shows are added", "On days already on sale. This can be a lot of alerts"],
+  ["new_movies", "A new movie is listed", "Before its tickets open"],
+  ["now_showing", "A movie moves to Now Showing", ""],
+];
+
+function summary() {
+  const s = S.settings, c = S.connections;
+  if (!s.enabled) return "Alerts are off. You won't be told about new tickets until you turn them back on.";
+  const to = [];
+  if (s.notify.desktop) to.push("on this PC");
+  if (s.notify.telegram && c.telegram) to.push("on Telegram");
+  if (s.notify.email && c.email) to.push("by email");
+  if (!to.length) return "Alerts are on, but there's nowhere to send them. Turn on a channel under Send alerts to.";
+  if (!Object.values(s.alerts).some(Boolean)) return "Alerts are on, but nothing is chosen under Alert me when.";
+  const on = S.branches.filter(b => b.on).map(b => b.name);
+  const movies = s.movies.length ? (s.movies.length > 3 ? s.movies.length + " movies" : list(s.movies)) : "every movie";
+  const where = s.branches.length ? (on.length > 2 ? on.length + " branches" : list(on) || "no known branch") : "all branches";
+  const days = s.dates.length ? ", " + (s.dates.length > 3 ? s.dates.length + " chosen days" : list(s.dates.map(day))) : "";
+  const fmt = s.formats.length ? ", " + s.formats[0] + " only" : "";
+  return `You'll be alerted ${list(to)} about ${movies} at ${where}${days}${fmt}.`;
+}
+function ago(iso) {
+  const sec = Math.max(0, (Date.now() - new Date(iso)) / 1000);
+  if (sec < 5) return "just now";
+  if (sec < 90) return Math.round(sec) + " seconds ago";
+  if (sec < 5400) return Math.round(sec / 60) + " minutes ago";
+  return Math.round(sec / 3600) + " hours ago";
+}
+
+function render() {
+  if (!S) return;
+  const s = S.settings;
+  $("master").setAttribute("aria-checked", s.enabled);
+  $("masterLabel").textContent = s.enabled ? "Alerts on" : "Alerts off";
+  $("summary").textContent = summary();
+  $("status").textContent = offline ? (PHONE ? "Not connected" : "Not running") : S.error ? "Couldn't reach starcineplex.com. Trying again soon." + (S.checked ? ` Last checked ${ago(S.checked)}.` : "")
+    : S.checked ? `Last checked ${ago(S.checked)}` : "First check running…";
+  $("saleTab").textContent = `On sale now (${onPage().length})`;
+
+  for (const [kind, box, picker, all, some] of [["movies", "movieMode", "moviePicker", "All movies", "Only some"],
+      ["branches", "branchMode", "branchPicker", "All branches", "Only some"], ["dates", "dateMode", "datePicker", "Any day", "Only some"]]) {
+    if (s[kind].length) picking[kind] = false;
+    const only = s[kind].length > 0 || picking[kind];
+    draw(box, seg(kind, [["all", all], ["some", some]], only ? "some" : "all"));
+    $(picker).hidden = !only;
+  }
+  draw("formatMode", seg("formats", [["all", "Any"], ["2D", "2D"], ["3D", "3D"]], s.formats[0]?.toUpperCase() || "all"));
+  drawMovies();
+  draw("branchList", S.branches.map(b =>
+    `<button type="button" class="chip" data-branch="${esc(b.code)}" data-k="b${esc(b.code)}" aria-pressed="${b.on}">${esc(b.name)}</button>`).join("")
+    + (picking.branches ? `<p class="hint small soft" style="width:100%">Pick at least one. Until then, all branches count.</p>` : ""));
+  const days = [...new Set([...S.open_days, ...s.dates])].sort();
+  const past = s.dates.length && s.dates.every(d => d < S.today);
+  draw("dateList", days.map(d => `<button type="button" class="chip" data-date="${d}" data-k="d${d}" aria-pressed="${s.dates.includes(d)}">${day(d)}${S.open_days.includes(d) ? ' <span class="small">(on sale)</span>' : ""}</button>`).join("")
+    + (past ? `<p class="note" style="width:100%">Every day you picked has passed, so no new day will alert you. Pick another, or switch to Any day.</p>` : "")
+    + (picking.dates ? `<p class="hint small soft" style="width:100%">Pick at least one. Until then, any day counts.</p>` : ""));
+  $("dateInput").min = S.today;
+
+  draw("alertRows", ALERTS.map(([k, name, more]) =>
+    `<div class="row"><div><strong>${name}</strong><span class="small soft">${more}</span></div>${sw("alerts." + k, s.alerts[k], name)}</div>`).join(""));
+  const c = S.connections;
+  if (PHONE) drawPhone(); else drawPC(s, c);
+  drawSale();
+  drawHistory();
+}
+function drawPhone() {
+  draw("ch-telegram", `<div class="row"><div><strong>This Telegram chat</strong><span class="small soft">On every device where you use Telegram</span></div><button type="button" class="btn" data-test="telegram" data-k="testtelegram">Test</button></div>`);
+  draw("pcRows", `<div class="row"><div><strong>Tell a friend</strong><span class="small soft">They tap Start and choose their own alerts</span></div><button type="button" class="btn" data-share data-k="share" ${S.bot ? "" : "disabled"}>Share</button></div>
+    <div class="row"><div><strong>Leave</strong><span class="small soft">Send /stop in the chat to delete your settings</span></div></div>`);
+}
+function drawPC(s, c) {
+  const channel = (k, name, more, setup) => draw("ch-" + k,
+    `<div class="row"><div><strong>${name}</strong><span class="small soft">${more}</span></div><div class="acts">
+      ${setup ? `<button type="button" class="btn" data-setup="${k}" data-k="setup${k}" aria-expanded="${!$("setup-" + k).hidden}">${c[k] ? "Edit" : "Set up"}</button>` : ""}
+      <button type="button" class="btn" data-test="${k}" data-k="test${k}" ${setup && !c[k] ? "disabled" : ""}>Test</button>${sw("notify." + k, s.notify[k], name)}</div></div>`);
+  channel("desktop", "This PC", "Windows notification");
+  channel("telegram", "Telegram message", c.telegram ? "Connected" : "Not set up yet", true);
+  channel("email", "Email", c.email ? esc(c.email_to) : "Not set up yet", true);
+
+  draw("pcRows", `<div class="row"><div><strong>Start with Windows</strong><span class="small soft">${S.startup === null ? "Run install-startup.ps1 once to turn this on" : "Checks in the background from the moment you log in"}</span></div>${sw("startup", !!S.startup, "Start with Windows", S.startup === null)}</div>
+    <div class="row"><strong>Check for tickets</strong><select class="field" data-k="interval" id="interval" aria-label="How often to check">${
+      [...new Set([30, 60, 120, 300, 600, s.interval_seconds])].sort((a, b) => a - b).map(n => `<option value="${n}" ${n === s.interval_seconds ? "selected" : ""}>every ${n < 60 || n % 60 ? n + " seconds" : n === 60 ? "minute" : n / 60 + " minutes"}</option>`).join("")}</select></div>
+    <div class="row"><div><strong>Quit</strong><span class="small soft">Closing this window keeps alerts running. Quit stops them.</span></div><button type="button" class="btn" data-quit data-k="quit">Quit</button></div>`);
+}
+
+function drawMovies() {
+  const q = $("search").value.trim(), flat = t => t.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, "");
+  const hits = S.movies.filter(m => flat(m.title).includes(flat(q)));
+  hits.sort((a, b) => b.on - a.on);
+  const rows = S.unlisted.filter(t => flat(t).includes(flat(q))).map(t =>
+    `<label class="movie"><span class="noposter"></span><span class="name">${esc(t)}<br><span class="small soft">Not on the site yet. You'll be alerted when it's listed</span></span><input type="checkbox" checked data-movie="${esc(t)}" data-k="m${esc(t)}"></label>`);
+  rows.push(...hits.map(m => {
+    const info = m.shows ? `${m.shows} ${m.shows === 1 ? "show" : "shows"} on sale` : m.showing ? "Now showing, no tickets open" : m.release ? "Releases " + new Date(m.release + "T00:00").toLocaleDateString("en-GB", {day: "numeric", month: "short", year: "numeric"}) : "Coming soon";
+    const poster = m.poster.startsWith("https://cdn.kichole.com/") ? `<img src="${esc(m.poster)}" alt="" loading="lazy">` : `<span class="noposter"></span>`;
+    return `<label class="movie">${poster}<span class="name">${esc(m.title)}<br><span class="small soft">${info}</span></span><input type="checkbox" ${m.on ? "checked" : ""} data-movie="${esc(m.id)}" data-k="m${esc(m.id)}"></label>`;
+  }));
+  if (!rows.length) rows.push(q ? `<div class="add"><p style="margin:0 0 10px">No movie called “${esc(q)}” is listed yet.</p><button type="button" class="btn main" data-add="${esc(q)}" data-k="add">Alert me when it is</button></div>` : `<div class="add soft">${S.ready ? "No movies listed." : "Loading movies…"}</div>`);
+  if (picking.movies) rows.unshift(`<div class="add small soft">Pick at least one. Until then, every movie counts.</div>`);
+  draw("movieList", rows.join(""));
+}
+
+function group(items, key) {
+  const out = new Map();
+  for (const x of items) { if (!out.has(x[key])) out.set(x[key], []); out.get(x[key]).push(x); }
+  return [...out];
+}
+const find = {date: "", movie: "", branch: "", tier: ""};  // On sale filters; empty = all
+const SALE_SELECTS = {saleMovie: "movie", saleBranch: "branch", saleTier: "tier"};
+let groupBy = "date";
+const fullDay = iso => new Date(iso + "T00:00").toLocaleDateString("en-GB", {weekday: "long", day: "numeric", month: "long"});
+const plural = n => `${n} ${n === 1 ? "show" : "shows"}`;
+const onPage = () => S.shows.filter(x => !S.settings.hide_branches.includes(x.code));
+function drawSale() {
+  const hidden = new Set(S.settings.hide_branches), all = onPage();
+  draw("whereLabel", `Locations to show (${S.branches.filter(b => !hidden.has(b.code)).length} of ${S.branches.length})`);
+  draw("whereList", group(S.branches, "city").sort((a, b) => b[1].length - a[1].length).map(([city, list]) => {
+    const on = list.filter(b => !hidden.has(b.code)).length;
+    const codes = list.map(b => b.code).join(" ");
+    return `<div class="city"><div><strong>${esc(city)}</strong><br><button type="button" class="link small" data-hide="${esc(codes)}" data-to="${on > 0}" data-k="c${esc(city)}">${on ? "Hide all" : "Show all"}</button></div><div class="chips">${list.map(b =>
+      `<button type="button" class="chip" data-hide="${esc(b.code)}" data-to="${!hidden.has(b.code)}" data-k="w${esc(b.code)}" aria-pressed="${!hidden.has(b.code)}">${esc(b.name)}</button>`).join("")}</div></div>`;
+  }).join(""));
+  for (const k in find) if (find[k] && !all.some(x => x[k] === find[k])) find[k] = "";  // no longer on sale
+  // Shows that pass every filter except one, so each filter's counts say what choosing it would give.
+  const pass = skip => all.filter(x => Object.keys(find).every(k => k === skip || !find[k] || x[k] === find[k]));
+  const names = k => [...new Set(all.map(x => x[k]))].sort();
+  const tally = k => { const got = pass(k); return v => v ? got.filter(x => x[k] === v).length : got.length; };
+
+  let n = tally("date");
+  draw("saleDays", ["", ...names("date")].map(d => `<button type="button" class="chip" data-saleday="${d}" data-k="sd${d}" aria-pressed="${find.date === d}">${d ? day(d) : "All days"} <span class="small">(${n(d)})</span></button>`).join(""));
+  for (const [id, k, label] of [["saleMovie", "movie", "All movies"], ["saleBranch", "branch", "All locations"], ["saleTier", "tier", "Any hall"]]) {
+    n = tally(k);
+    draw(id, ["", ...names(k)].map(v => `<option value="${esc(v)}">${v ? esc(v) : label} (${n(v)})</option>`).join(""));
+    $(id).value = find[k];
+  }
+  draw("saleGroup", [["date", "Day"], ["movie", "Movie"], ["branch", "Location"]].map(([v, label]) => `<button type="button" data-group="${v}" data-k="g${v}" aria-pressed="${groupBy === v}">${label}</button>`).join(""));
+
+  const shows = pass(), filtered = Object.values(find).some(Boolean);
+  draw("saleCount", (all.length ? plural(shows.length) + (filtered ? ` of ${all.length}` : "") : "") + (filtered ? ` <button type="button" class="link" data-clear data-k="clear">Clear filters</button>` : ""));
+  if (!shows.length) return draw("saleList", `<p class="card" style="margin:14px 0 0">${filtered ? "No shows match these filters. Try another day, movie, location or hall type." : S.shows.length ? "Every location with matching shows is hidden. Open Locations to show, above, to bring some back." : S.ready ? "Nothing on sale matches your alert settings yet. You'll be alerted when tickets open." : "First check running…"}</p>`);
+
+  const posters = new Map(S.movies.map(m => [m.title, m.poster]));
+  const order = {date: ["date", "movie", "branch"], movie: ["movie", "date", "branch"], branch: ["branch", "date", "movie"]}[groupBy];
+  const sorted = (items, k) => group(items, k).sort((a, b) => a[0] < b[0] ? -1 : 1);
+  const poster = title => (posters.get(title) || "").startsWith("https://cdn.kichole.com/") ? `<img src="${esc(posters.get(title))}" alt="" loading="lazy">` : "";
+  const label = (k, v) => k === "date" ? fullDay(v) : esc(v);
+  const side = (k, v) => {  // "Sony Square, Mirpur" -> name, with the area underneath
+    const cut = k === "branch" ? v.lastIndexOf(", ") : -1;
+    return cut < 0 ? `<strong>${label(k, v)}</strong>` : `<div><strong>${esc(v.slice(0, cut))}</strong><span class="small soft">${esc(v.slice(cut + 2))}</span></div>`;
+  };
+  const times = list => `<div class="chips">${list.map(x => `<button type="button" class="time" data-url="${esc(x.url)}" data-k="${esc(x.url)}" title="${x.seats == null ? "Choose seats" : esc(x.seats) + " seats left"}"><b>${esc(x.time)}</b> <span class="small soft">${esc(x.format)}</span></button>`).join("")}</div>`;
+  const halls = list => `<div class="halls">${sorted(list, "hall").map(([name, h]) => {
+    const {tier, hall_seats: size} = h[0];
+    return `<div class="hall"><div><b>${esc(name)}</b>${tier ? `<span class="tier ${["Atmos", "VIP", "Royal"].includes(tier) ? "top" : ""}">${esc(tier)}</span>` : ""}${size ? `<br><span class="small soft">${esc(size)} seats</span>` : ""}</div>${times(h)}</div>`;
+  }).join("")}</div>`;
+  draw("saleList", sorted(shows, order[0]).map(([v1, a]) => `<section class="group"><h2>${label(order[0], v1)}<span>${plural(a.length)}</span></h2>${
+    sorted(a, order[1]).map(([v2, b]) => `<div class="sub"><h3>${order[1] === "movie" ? poster(v2) : ""}${label(order[1], v2)}</h3>${
+      sorted(b, order[2]).map(([v3, c]) => `<div class="place">${side(order[2], v3)}${halls(c)}</div>`).join("")}</div>`).join("")}</section>`).join(""));
+}
+function drawHistory() {
+  draw("history", S.history.length ? S.history.map((x, i) => `<div class="event"><span class="small soft">${new Date(x.at).toLocaleString("en-GB", {day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true})}</span>
+    <div><strong>${esc(x.title)}</strong><span class="small soft">${esc(x.text)}</span></div><button type="button" class="btn" data-url="${esc(x.url)}" data-k="h${i}">Open</button></div>`).join("")
+    : `<p style="margin:0">No alerts sent yet. They'll be listed here as they go out.</p>`);
+}
+
+document.addEventListener("click", async e => {
+  const b = e.target.closest("button");
+  if (!b || !S) return;
+  const d = b.dataset;
+  if (d.tab) {
+    for (const t of document.querySelectorAll("[data-tab]")) { const on = t === b; t.setAttribute("aria-selected", on); $(t.dataset.tab).hidden = !on; }
+  } else if (b.id === "master") {
+    change("/api/settings", {enabled: !S.settings.enabled});
+  } else if (b.id === "checkNow") {
+    b.disabled = true; b.textContent = "Checking…";
+    await change("/api/check", {});
+    b.disabled = false; b.textContent = "Check now";
+  } else if (d.seg === "formats") {
+    change("/api/settings", {formats: d.v === "all" ? [] : [d.v]});
+  } else if (d.seg) {
+    if (d.v === "some") { if (!S.settings[d.seg].length) { picking[d.seg] = true; render(); } }
+    else { picking[d.seg] = false; S.settings[d.seg].length ? change("/api/settings", {[d.seg]: []}) : render(); }
+  } else if (d.branch) {
+    change("/api/pick", {kind: "branches", value: d.branch, on: b.getAttribute("aria-pressed") !== "true"});
+  } else if (d.date) {
+    change("/api/pick", {kind: "dates", value: d.date, on: b.getAttribute("aria-pressed") !== "true"});
+  } else if (b.id === "dateAdd") {
+    if ($("dateInput").value) { change("/api/pick", {kind: "dates", value: $("dateInput").value, on: true}); $("dateInput").value = ""; }
+    else say("Choose a day first.");
+  } else if (d.add) {
+    $("search").value = "";
+    change("/api/pick", {kind: "movies", value: d.add, on: true}, `You'll be alerted when “${d.add}” is listed.`);
+  } else if (d.act === "startup") {
+    change("/api/startup", {on: !S.startup});
+  } else if (d.act) {
+    const [part, key] = d.act.split(".");
+    change("/api/settings", {[part]: {[key]: !S.settings[part][key]}});
+  } else if (d.setup) {
+    const f = $("setup-" + d.setup), c = S.connections;
+    f.hidden = !f.hidden;
+    if (!f.hidden) for (const i of f.querySelectorAll("input")) {
+      if (i.type === "password") { i.value = ""; i.placeholder = c.saved.includes(i.name) ? "Saved. Leave empty to keep it" : ""; }
+      else i.value = {EMAIL_TO: c.email_to, EMAIL_FROM: c.email_from, TELEGRAM_CHAT_ID: c.chat_id}[i.name];
+    }
+    render();
+  } else if ("saleday" in d) {
+    find.date = d.saleday; drawSale();
+  } else if (d.group) {
+    groupBy = d.group; drawSale();
+  } else if (d.hide) {
+    change("/api/hide", {codes: d.hide.split(" "), hide: d.to === "true"});
+  } else if ("clear" in d) {
+    for (const k in find) find[k] = ""; drawSale();
+  } else if (d.test) {
+    b.disabled = true;
+    await change("/api/test", {channel: d.test}, "Test sent.");
+    b.disabled = false;
+  } else if (d.url && PHONE) {
+    tg.openLink(d.url);
+  } else if ("share" in d) {
+    tg.openTelegramLink("https://t.me/share/url?" + new URLSearchParams({url: "https://t.me/" + S.bot, text: "Get a message when Star Cineplex tickets go on sale"}));
+  } else if (d.url) {
+    call("/api/open", {url: d.url}).catch(err => say(err.message));
+  } else if ("quit" in d) {
+    if (!confirm("Stop checking for tickets? You won't get alerts until you open the app again or restart your PC.")) return;
+    try { await call("/api/quit", {}); quitting = true; document.body.innerHTML = '<main class="wrap"><h1>Star Cineplex Alert has stopped</h1><p>Open it from the Start menu to turn alerts back on. You can close this window.</p></main>'; }
+    catch (err) { say(err.message); }
+  }
+});
+document.addEventListener("change", e => {
+  const t = e.target;
+  if (t.dataset.movie) change("/api/pick", {kind: "movies", value: t.dataset.movie, on: t.checked});
+  else if (t.id in SALE_SELECTS) { find[SALE_SELECTS[t.id]] = t.value; drawSale(); }
+  else if (t.id === "interval") change("/api/settings", {interval_seconds: Number(t.value)});
+});
+document.addEventListener("submit", async e => {
+  e.preventDefault();
+  const f = e.target, body = {};
+  for (const i of f.querySelectorAll("input")) if (i.type !== "password" || i.value) body[i.name] = i.value.trim();
+  await change("/api/connection", body, "Saved. Use Test to check it works.");
+  f.querySelectorAll("[type=password]").forEach(i => i.value = "");
+});
+$("search").addEventListener("input", () => S && drawMovies());
+if (PHONE) {
+  $("pcTitle").textContent = "More";
+  if (tg?.initData) {
+    const theme = () => document.documentElement.dataset.theme = tg.colorScheme;
+    tg.onEvent("themeChanged", theme); theme();
+    tg.ready(); tg.expand();
+    if (tg.isVersionAtLeast("7.7")) tg.disableVerticalSwipes();  // scrolling a list must not close the page
+  }
+}
+refresh();
+setInterval(() => document.hidden || refresh(), PHONE ? 30000 : 4000);
+</script>
+</body>
+</html>

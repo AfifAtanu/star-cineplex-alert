@@ -3,3 +3,5 @@ state.json
 state.tmp
 cineplex_alert.log
 __pycache__/
+config.toml
+config.tmp

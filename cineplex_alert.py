@@ -11,6 +11,7 @@ alerts you when tickets go on sale for the movies and branches you choose.
   python cineplex_alert.py --telegram-setup  find your Telegram chat id
 
 Settings live in config.toml, Telegram secrets in .env. Python 3.11+, no packages.
+cineplex_app.py runs this same bot with an app window for changing the settings.
 """
 
 from __future__ import annotations
@@ -20,11 +21,14 @@ import base64
 import gzip
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
+import threading
 import time
 import tomllib
+import uuid
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -41,19 +45,31 @@ SITE = "https://starcineplex.com"
 STAR_ORG_ID = "0ab00001-0000-0000-0000-000000000001"  # Star Cineplex on the kichole platform
 DHAKA = timezone(timedelta(hours=6), "Asia/Dhaka")
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) StarCineplexAlert/1.0"
+RESEND_API = "https://api.resend.com/emails"
+DEFAULT_EMAIL_FROM = "Star Cineplex Alert <onboarding@resend.dev>"  # Resend's test sender, no domain needed
+MAX_EMAIL_QUEUE = 20  # emails held for retry while Resend is unreachable
 MIN_INTERVAL = 30
 WARN_AFTER_FAILURES = 10  # consecutive failed checks before you get a warning
 KEEP_SEEN_DAYS = 3
+HALLS_MAX_AGE = 6 * 3600  # seconds before hall names are fetched again
+KEEP_HISTORY = 50  # sent alerts remembered for the app's Recent alerts list
 LOCK_PORT = 47815  # held on 127.0.0.1 while the bot runs, so two copies can't double-alert
 CHECK_ERRORS = (OSError, ValueError, KeyError, TypeError)  # network, bad JSON, changed feed
 
+# The app window and Telegram commands both read and write config.toml. Windows refuses to
+# replace a file another thread has open, so every read and write takes this lock.
+CONFIG_LOCK = threading.RLock()
+
 DEFAULT_CONFIG = {
+    "enabled": True,
     "movies": [],
     "branches": [],
     "formats": [],
+    "dates": [],
+    "hide_branches": [],
     "interval_seconds": 60,
     "alerts": {"new_dates": True, "extra_shows": False, "new_movies": True, "now_showing": True},
-    "notify": {"desktop": True, "telegram": True},
+    "notify": {"desktop": True, "telegram": True, "email": True},
 }
 
 
@@ -66,17 +82,18 @@ def log(msg: str) -> None:
 
 def load_config(path: Path) -> dict:
     cfg = json.loads(json.dumps(DEFAULT_CONFIG))  # deep copy
-    if path.exists():
-        with path.open("rb") as f:
-            user = tomllib.load(f)
+    with CONFIG_LOCK:
+        raw = path.read_text(encoding="utf-8-sig") if path.exists() else ""
+    if raw:
+        user = tomllib.loads(raw)
         for key, value in user.items():
             if isinstance(value, dict) and isinstance(cfg.get(key), dict):
                 cfg[key].update(value)
             else:
                 cfg[key] = value
-    for key in ("movies", "branches", "formats"):
+    for key in ("movies", "branches", "formats", "dates", "hide_branches"):
         value = cfg[key]
-        if isinstance(value, str):
+        if not isinstance(value, list):
             value = [value]
         cfg[key] = [str(v).strip() for v in value if str(v).strip()]
     cfg["interval_seconds"] = max(MIN_INTERVAL, int(cfg["interval_seconds"]))
@@ -86,27 +103,30 @@ def load_config(path: Path) -> dict:
 def load_env(path: Path) -> dict[str, str]:
     values: dict[str, str] = {}
     if path.exists():
-        for raw in path.read_text(encoding="utf-8-sig").splitlines():
+        with CONFIG_LOCK:
+            content = path.read_text(encoding="utf-8-sig")
+        for raw in content.splitlines():
             line = raw.strip()
             if not line or line.startswith("#") or "=" not in line:
                 continue
             key, _, value = line.partition("=")
             values[key.strip()] = value.strip().strip('"').strip("'")
-    for key in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"):
+    for key in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "RESEND_API_KEY", "EMAIL_TO", "EMAIL_FROM"):
         if os.environ.get(key):
             values[key] = os.environ[key]
     return values
 
 
 def set_env_value(path: Path, key: str, value: str) -> None:
-    lines = path.read_text(encoding="utf-8-sig").splitlines() if path.exists() else []
-    for i, line in enumerate(lines):
-        if line.strip().startswith(f"{key}=") or line.strip().startswith(f"{key} ="):
-            lines[i] = f"{key}={value}"
-            break
-    else:
-        lines.append(f"{key}={value}")
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    with CONFIG_LOCK:
+        lines = path.read_text(encoding="utf-8-sig").splitlines() if path.exists() else []
+        for i, line in enumerate(lines):
+            if line.strip().startswith(f"{key}=") or line.strip().startswith(f"{key} ="):
+                lines[i] = f"{key}={value}"
+                break
+        else:
+            lines.append(f"{key}={value}")
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def load_state(path: Path) -> dict:
@@ -214,6 +234,13 @@ def fmt_day(dt: datetime) -> str:
     return f"{dt:%a} {dt.day} {dt:%b}"
 
 
+def fmt_iso_day(date: str) -> str:
+    try:
+        return fmt_day(datetime.strptime(date, "%Y-%m-%d"))
+    except ValueError:
+        return date
+
+
 def fmt_time(dt: datetime) -> str:
     return dt.strftime("%I:%M %p").lstrip("0")
 
@@ -255,6 +282,7 @@ class Watch:
         self.movie_terms = cfg["movies"]
         self.branch_terms = cfg["branches"]
         self.formats = {norm(f) for f in cfg["formats"]}
+        self.dates = set(cfg["dates"])  # "2026-12-31"; empty = any day
         self.venue_ids: set[str] | None = None
         self.unknown_branches: list[str] = []
         if self.branch_terms:
@@ -289,11 +317,13 @@ class Watch:
         return (
             (self.venue_ids is None or show["venueId"] in self.venue_ids)
             and (not self.formats or norm(show.get("format")) in self.formats)
+            and (not self.dates or show["date"] in self.dates)
             and self.movie_ok(snap.movies[show["movieId"]])
         )
 
     def key(self) -> tuple:
-        return (tuple(self.movie_terms), tuple(sorted(self.venue_ids or [])), tuple(sorted(self.formats)))
+        base = (tuple(self.movie_terms), tuple(sorted(self.venue_ids or [])), tuple(sorted(self.formats)))
+        return base + (tuple(sorted(self.dates)),) if self.dates else base
 
     def describe(self, snap: Snapshot) -> str:
         movies = ", ".join(self.movie_terms) if self.movie_terms else "all movies"
@@ -302,7 +332,8 @@ class Watch:
         else:
             branches = ", ".join(sorted(venue_code(snap.venues[v]) for v in self.venue_ids)) or "no known branch"
         formats = ", ".join(sorted(f.upper() for f in self.formats)) if self.formats else "any format"
-        return f"{movies} | {branches} | {formats}"
+        days = " | " + ", ".join(fmt_iso_day(d) for d in sorted(self.dates)) if self.dates else ""
+        return f"{movies} | {branches} | {formats}{days}"
 
 
 # --------------------------------------------------------------------------- alerts
@@ -450,6 +481,8 @@ def status_alert(
         text.append(summary)
         html.append(f"\n{h(summary)}")
     tail = f"Checking every {cfg['interval_seconds']}s."
+    if not cfg["enabled"]:
+        tail = "Alerts are paused. Send /resume or use the app to turn them back on."
     text.append(tail)
     html.append(h(tail))
     return Alert(headline, "\n  ".join(text), "\n".join(html), summary, f"{SITE}/showtimes")
@@ -500,9 +533,24 @@ def check(snap: Snapshot, state: dict, watch: Watch, cfg: dict, now: datetime) -
     seeding = baseline or state.get("latest_day_watch") != watch_key
     if seeding:
         state["latest_day"] = {}
+        state["open_days"] = {}
     state["latest_day_watch"] = watch_key
     latest: dict = state.setdefault("latest_day", {})
+    open_days: dict = state.setdefault("open_days", {})
     for mid, shows in matching.items():
+        if watch.dates:
+            # You picked exact days, and they can open in any order: alert once for each.
+            known = set(open_days.get(mid, []))
+            new = [s for s in shows if s["date"] not in known]
+            if not new:
+                continue
+            open_days[mid] = sorted(known | {s["date"] for s in new})
+            if seeding or not want.get("new_dates", True):
+                continue
+            alerts.append(shows_on_sale_alert(snap.movies[mid], new, snap, "new_day"))
+            covered = {s["id"] for s in new}
+            fresh[mid] = [s for s in fresh.get(mid, []) if s["id"] not in covered]
+            continue
         prev = latest.get(mid)
         top = max(s["date"] for s in shows)
         if prev is not None and top <= prev:
@@ -590,10 +638,92 @@ def desktop_toast(title: str, body: str, url: str) -> None:
         raise RuntimeError((result.stderr or result.stdout).strip()[-300:] or f"exit {result.returncode}")
 
 
+class EmailError(RuntimeError):
+    def __init__(self, msg: str, retry: bool):
+        super().__init__(msg)
+        self.retry = retry  # False for problems a retry won't fix (bad key, unverified sender)
+
+
+def resend_send(api_key: str, payload: dict, idempotency_key: str, timeout: float = 20) -> str:
+    """Send one email through Resend (https://resend.com/docs/api-reference/emails/send-email)."""
+    req = urllib.request.Request(
+        RESEND_API,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "User-Agent": USER_AGENT,
+            "Idempotency-Key": idempotency_key,  # a retry after a timeout won't send it twice
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8")).get("id", "")
+    except urllib.error.HTTPError as e:
+        try:
+            body = json.loads(e.read().decode("utf-8"))
+            desc = body.get("message") or body.get("name")
+        except (ValueError, OSError, AttributeError):
+            desc = None
+        retry = e.code == 429 or e.code >= 500
+        raise EmailError(f"Resend HTTP {e.code}: {desc or e.reason}", retry) from None
+
+
+def email_html(alert: Alert) -> str:
+    body = alert.html.replace("\n", "<br>")
+    return (
+        '<div style="font-family:Segoe UI,Arial,sans-serif;font-size:15px;line-height:1.6;color:#222">'
+        f"{body}"
+        '<p style="color:#888;font-size:12px;margin-top:24px">Sent by your Star Cineplex alert bot.</p></div>'
+    )
+
+
 class Notifier:
     def __init__(self) -> None:
         self.pending: list[tuple[str, str]] = []  # Telegram messages to retry
+        self.email_pending: list[tuple[str, dict]] = []  # (idempotency key, Resend payload) to retry
         self._warned = False
+        self._email_warned = False
+        self.email_failed = False  # a send was dropped because of a setup problem
+
+    def email_settings(self, cfg: dict, env: dict) -> tuple[str, str, list[str]]:
+        """(api key, from, recipients); an empty key means email is off."""
+        key = env.get("RESEND_API_KEY", "")
+        to = [a.strip() for a in env.get("EMAIL_TO", "").split(",") if a.strip()]
+        sender = env.get("EMAIL_FROM") or DEFAULT_EMAIL_FROM
+        if not cfg["notify"].get("email"):
+            return "", sender, []
+        if not (key and to):
+            if not self._email_warned:
+                log("Email: no RESEND_API_KEY / EMAIL_TO in .env yet, so email is skipped.")
+                self._email_warned = True
+            return "", sender, []
+        return key, sender, to
+
+    def send_email(self, alert: Alert, cfg: dict, env: dict) -> None:
+        key, sender, to = self.email_settings(cfg, env)
+        if not key:
+            return
+        payload = {"from": sender, "to": to, "subject": alert.title, "html": email_html(alert), "text": alert.text}
+        self.email_pending.append((str(uuid.uuid4()), payload))
+        del self.email_pending[:-MAX_EMAIL_QUEUE]
+        self.flush_email(key)
+
+    def flush_email(self, key: str) -> None:
+        while self.email_pending:
+            idem, payload = self.email_pending[0]
+            try:
+                resend_send(key, payload, idem)
+            except EmailError as e:
+                if e.retry:
+                    log(f"Email send failed, will retry next check: {e}")
+                    return
+                log(f"Email send failed, not retrying (check RESEND_API_KEY, EMAIL_TO and EMAIL_FROM): {e}")
+                self.email_failed = True
+            except (OSError, ValueError) as e:
+                log(f"Email send failed, will retry next check: {e}")
+                return
+            self.email_pending.pop(0)
 
     def channels(self, cfg: dict, env: dict) -> tuple[bool, str, list[str]]:
         desktop = bool(cfg["notify"].get("desktop")) and sys.platform == "win32"
@@ -619,6 +749,7 @@ class Notifier:
                 for part in _chunks(alert.html):
                     self.pending.append((chat, part))
             self.flush(token)
+        self.send_email(alert, cfg, env)
 
     def flush(self, token: str) -> None:
         while self.pending:
@@ -638,37 +769,61 @@ class Notifier:
 # --------------------------------------------------------------------------- Telegram commands
 
 
-def write_config_list(path: Path, key: str, values: list[str]) -> None:
-    """Set a top-level list in config.toml, keeping the rest of the file (and its comments) as is."""
-    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
-    new_line = f"{key} = {json.dumps(values, ensure_ascii=False)}"
-    start = None
-    for i, line in enumerate(lines):
-        stripped = line.strip()
-        if stripped.startswith("[") and stripped.endswith("]") and "=" not in stripped:
-            break  # reached [alerts] / [notify]: no more top-level keys
+def _set_toml_value(lines: list[str], section: str, key: str, value) -> None:
+    """Set one value in place, keeping the rest of the file (and its comments) as is."""
+
+    def header(line: str) -> str | None:
+        s = line.partition("#")[0].strip()
+        return s[1:-1].strip() if s.startswith("[") and s.endswith("]") and "=" not in s else None
+
+    new = json.dumps(value, ensure_ascii=False)
+    begin = 0
+    if section:
+        begin = next((i + 1 for i, line in enumerate(lines) if header(line) == section), -1)
+        if begin < 0:
+            lines += ["", f"[{section}]", f"{key} = {new}"]
+            return
+    for i in range(begin, len(lines)):
+        stripped = lines[i].strip()
         if not stripped.startswith("#") and stripped.partition("=")[0].strip() == key:
-            start = i
-            break
-    if start is None:
-        at = next((i for i, l in enumerate(lines) if l.strip().startswith("[")), len(lines))
-        lines[at:at] = [new_line, ""]
-    else:
-        end = start  # the value may span several lines
-        for j in range(start, len(lines)):
-            try:
-                tomllib.loads("\n".join(lines[start : j + 1]))
-            except tomllib.TOMLDecodeError:
-                continue
-            end = j
-            break
-        lines[start : end + 1] = [new_line]
-    text = "\n".join(lines) + "\n"
-    if tomllib.loads(text).get(key) != values:
-        raise ValueError(f"couldn't update {key} in {path.name}")
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+            simple = re.match(r"(\s*\w+\s*=\s*)(?:true|false|\d+)(\s*(?:#.*)?)$", lines[i])
+            if simple:
+                lines[i] = f"{simple[1]}{new}{simple[2]}"
+                return
+            end = i  # the value may span several lines
+            for j in range(i, len(lines)):
+                try:
+                    tomllib.loads("\n".join(lines[i : j + 1]))
+                except tomllib.TOMLDecodeError:
+                    continue
+                end = j
+                break
+            lines[i : end + 1] = [f"{key} = {new}"]
+            return
+        if header(lines[i]) is not None:
+            lines[i:i] = [f"{key} = {new}", ""]  # not set yet: add it at the end of this section
+            return
+    lines.append(f"{key} = {new}")
+
+
+def update_config(path: Path, changes: dict[tuple[str, str], object]) -> None:
+    """Write several settings at once: {("", "movies"): [...], ("notify", "email"): True}."""
+    with CONFIG_LOCK:
+        lines = path.read_text(encoding="utf-8-sig").splitlines() if path.exists() else []
+        for (section, key), value in changes.items():
+            _set_toml_value(lines, section, key, value)
+        text = "\n".join(lines) + "\n"
+        parsed = tomllib.loads(text)
+        for (section, key), value in changes.items():
+            if (parsed.get(section, {}) if section else parsed).get(key) != value:
+                raise ValueError(f"couldn't update {key} in {path.name}")
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+
+
+def write_config_list(path: Path, key: str, values: list[str]) -> None:
+    update_config(path, {("", key): values})
 
 
 def resolve_branches(term: str, snap: Snapshot) -> list[str]:
@@ -724,6 +879,8 @@ BOT_COMMANDS = [
     ("branch", "Add a branch, e.g. /branch BSC, or /branch all"),
     ("unbranch", "Remove a branch"),
     ("format", "2D, 3D or any"),
+    ("pause", "Turn all alerts off"),
+    ("resume", "Turn alerts back on"),
     ("movies", "What's on sale and coming soon"),
     ("branches", "Branch codes"),
     ("help", "All commands"),
@@ -738,6 +895,7 @@ HELP_HTML = (
     "/branch <i>code</i>: add a branch, e.g. <code>/branch BSC</code>, or <code>/branch all</code>\n"
     "/unbranch <i>code</i>: remove a branch\n"
     "/format <i>2D</i>, <i>3D</i> or <i>any</i>\n"
+    "/pause and /resume: turn all alerts off and on\n"
     "/movies: what's on sale and coming soon\n"
     "/branches: branch codes"
 )
@@ -749,9 +907,10 @@ class TelegramBot:
     Only chats listed in TELEGRAM_CHAT_ID are answered; anyone else is ignored.
     """
 
-    def __init__(self, args, state: dict):
+    def __init__(self, args, state: dict, state_lock: threading.RLock):
         self.args = args
         self.state = state
+        self.state_lock = state_lock
         self.snapshot: Snapshot | None = None
         self.menu_ready = False
 
@@ -778,15 +937,16 @@ class TelegramBot:
                 time.sleep(min(remaining, 15))
                 continue
             changed = False
+            if updates:
+                with self.state_lock:
+                    self.state["telegram_offset"] = int(updates[-1].get("update_id", 0)) + 1
+                    save_state(self.args.state, self.state)
             for update in updates:
-                self.state["telegram_offset"] = int(update.get("update_id", 0)) + 1
                 message = update.get("message") or {}
                 chat = str((message.get("chat") or {}).get("id", ""))
                 text = (message.get("text") or "").strip()
                 if chat in chats and text.startswith("/"):
                     changed = self.handle(token, chat, text) or changed
-            if updates:
-                save_state(self.args.state, self.state)
             if changed:
                 return
 
@@ -835,6 +995,13 @@ class TelegramBot:
             return movies_html(snap, cfg, now), False
         if command == "/branches":
             return branches_html(snap, cfg), False
+
+        if command in ("/pause", "/resume"):
+            on = command == "/resume"
+            update_config(path, {("", "enabled"): on})
+            if on:
+                return "🔔 Alerts are <b>on</b>.", True
+            return "🔕 Alerts are <b>paused</b>. Send /resume to turn them back on.", False
 
         if command == "/watch":
             if not arg:
@@ -900,13 +1067,13 @@ class TelegramBot:
         return "I don't know that command. /help lists them.", False
 
 
-def single_instance() -> socket.socket | None:
+def single_instance(port: int = LOCK_PORT) -> socket.socket | None:
     """Hold a local port while running; None if another copy of the bot already holds it."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
     try:
-        sock.bind(("127.0.0.1", LOCK_PORT))
+        sock.bind(("127.0.0.1", port))
     except OSError:
         sock.close()
         return None
@@ -916,64 +1083,122 @@ def single_instance() -> socket.socket | None:
 # --------------------------------------------------------------------------- commands
 
 
-def cmd_run(args) -> int:
-    lock = single_instance()
-    if lock is None:
-        log("The bot is already running (in another window or the startup task). Stop that copy first.")
-        return 1
-    notifier = Notifier()
-    state = load_state(args.state)
-    bot = TelegramBot(args, state)
-    cfg = load_config(args.config)
-    last_key = None
-    if not args.once:
-        if HIDDEN:
-            log("Star Cineplex alert started in the background (startup task).")
-        else:
-            log("Star Cineplex alert started. Leave this window open; press Ctrl+C to stop.")
-    while True:
+class Engine:
+    """Runs the checks. The main loop calls check_now() on a timer and the app window calls it on demand."""
+
+    def __init__(self, args):
+        self.args = args
+        self.lock = threading.RLock()  # guards state and notifier; held for a whole check
+        self.state = load_state(args.state)
+        self.notifier = Notifier()
+        self.bot = TelegramBot(args, self.state, self.lock)
+        self.cfg = load_config(args.config)
+        self.snapshot: Snapshot | None = None
+        self.halls: dict[str, dict] = {}  # hall names for the app's On sale page
+        self._halls_at: float | None = None
+        self.last_checked: datetime | None = None
+        self.last_error = ""
+        self.last_key: tuple | None = None
+        self.quiet_keys: set[tuple] = set()  # watchlists set in the app: no "Watchlist updated" message
+
+    def _send(self, alert: Alert, env: dict) -> None:
+        self.notifier.send(alert, self.cfg, env)
+        history = self.state.get("history", [])
+        entry = {"at": datetime.now(DHAKA).isoformat(timespec="seconds"), "title": alert.title, "text": alert.toast, "url": alert.url}
+        self.state["history"] = ([entry] + history)[:KEEP_HISTORY]
+
+    def check_now(self) -> None:
+        with self.lock:
+            self._check()
+
+    def _check(self) -> None:
+        args, state = self.args, self.state
         try:
-            cfg = load_config(args.config)  # edits to config.toml apply on the next check
+            self.cfg = load_config(args.config)  # edits to config.toml apply on the next check
         except (OSError, ValueError, TypeError) as e:
             log(f"config.toml has a problem ({e}); keeping the previous settings.")
+        cfg = self.cfg
         env = load_env(args.env)
         now = datetime.now(DHAKA)
         failures = int(state.get("failures", 0))
         try:
             snap = fetch_snapshot()
-            bot.snapshot = snap
+            self.snapshot = self.bot.snapshot = snap
             watch = Watch(cfg, snap)
             baseline = not state.get("initialized")
             alerts = check(snap, state, watch, cfg, now)
-            if baseline or (not args.once and watch.key() != last_key):
-                headline = "Star Cineplex alert is running" if last_key is None else "Watchlist updated"
+            key = watch.key()
+            if baseline or (not args.once and key != self.last_key and key not in self.quiet_keys):
+                headline = "Star Cineplex alert is running" if self.last_key is None else "Watchlist updated"
                 alerts.insert(0, status_alert(headline, snap, watch, cfg, now))
             if failures >= WARN_AFTER_FAILURES:
                 alerts.insert(0, plain_alert("Star Cineplex alert is back online", "Checks are working again.", "✅"))
-            last_key = watch.key()
+            self.last_key = key
+            self.quiet_keys.discard(key)
             state["failures"] = 0
+            if not cfg["enabled"]:
+                alerts = []  # paused: remember what's new, but say nothing
             for alert in alerts:
-                notifier.send(alert, cfg, env)
-            _, token, _ = notifier.channels(cfg, env)
+                self._send(alert, env)
+            _, token, _ = self.notifier.channels(cfg, env)
             if token:
-                notifier.flush(token)
+                self.notifier.flush(token)
+            email_key, _, _ = self.notifier.email_settings(cfg, env)
+            if email_key:
+                self.notifier.flush_email(email_key)
             matching = sum(1 for s in snap.shows if is_bookable(s, now) and watch.show_ok(s, snap))
-            log(f"Checked: {matching} matching show(s) on sale, {len(alerts)} alert(s) sent.")
+            paused = "" if cfg["enabled"] else " (alerts paused)"
+            log(f"Checked: {matching} matching show(s) on sale, {len(alerts)} alert(s) sent.{paused}")
+            self.last_checked, self.last_error = now, ""
         except CHECK_ERRORS as e:
             failures += 1
             state["failures"] = failures
-            log(f"Check failed ({failures} in a row): {type(e).__name__}: {e}")
-            if failures == WARN_AFTER_FAILURES:
+            self.last_error = f"{type(e).__name__}: {e}"
+            log(f"Check failed ({failures} in a row): {self.last_error}")
+            if failures == WARN_AFTER_FAILURES and cfg["enabled"]:
                 body = f"{failures} checks in a row failed, so you may miss alerts. Last error: {e}"
-                notifier.send(plain_alert("Star Cineplex alert can't reach the site", body, "⚠️"), cfg, env)
+                self._send(plain_alert("Star Cineplex alert can't reach the site", body, "⚠️"), env)
         save_state(args.state, state)
-        if args.once:
-            lock.close()
-            return 0 if state.get("failures", 0) == 0 else 1
-        interval = cfg["interval_seconds"]
-        failures = int(state.get("failures", 0))
-        delay = interval if failures == 0 else min(interval * 2 ** min(failures, 4), 900)
-        bot.wait(delay, cfg, env, notifier)  # answers Telegram commands while waiting
+
+    def refresh_halls(self) -> None:
+        """Hall names rarely change, so fetch them every few hours, or sooner if a show has a new hall."""
+        if self.snapshot is None:
+            return
+        age = float("inf") if self._halls_at is None else time.monotonic() - self._halls_at
+        unknown = any(s.get("hallId") not in self.halls for s in self.snapshot.shows)
+        if age < (600 if unknown else HALLS_MAX_AGE):
+            return
+        try:
+            halls = _expect_list(http_json(f"{API}/catalog/api/halls", timeout=15), "halls")
+            self.halls = {hall["id"]: hall for hall in halls}
+            self._halls_at = time.monotonic()
+        except CHECK_ERRORS as e:  # only the page needs these: never let it affect the alerts
+            log(f"Couldn't load hall names, will try again: {type(e).__name__}: {e}")
+
+    def run(self) -> None:
+        while True:
+            self.check_now()
+            self.refresh_halls()
+            interval = self.cfg["interval_seconds"]
+            failures = int(self.state.get("failures", 0))
+            delay = interval if failures == 0 else min(interval * 2 ** min(failures, 4), 900)
+            # Answers Telegram commands while waiting.
+            self.bot.wait(delay, self.cfg, load_env(self.args.env), self.notifier)
+
+
+def cmd_run(args) -> int:
+    lock = single_instance()
+    if lock is None:
+        log("The bot is already running (in another window, the app or the startup task). Stop that copy first.")
+        return 1
+    engine = Engine(args)
+    if args.once:
+        engine.check_now()
+        lock.close()
+        return 0 if engine.state.get("failures", 0) == 0 else 1
+    log("Star Cineplex alert started. Leave this window open; press Ctrl+C to stop.")
+    engine.run()
+    return 0
 
 
 def cmd_list(args) -> int:
@@ -1013,13 +1238,18 @@ def cmd_test_notify(args) -> int:
     env = load_env(args.env)
     notifier = Notifier()
     desktop, token, chats = notifier.channels(cfg, env)
-    log(f"Channels: desktop={'on' if desktop else 'off'}, telegram={'on (' + str(len(chats)) + ' chat)' if token else 'off'}")
+    email_key, sender, to = notifier.email_settings(cfg, env)
+    log(
+        f"Channels: desktop={'on' if desktop else 'off'}, "
+        f"telegram={'on (' + str(len(chats)) + ' chat)' if token else 'off'}, "
+        f"email={'on (' + ', '.join(to) + ', from ' + sender + ')' if email_key else 'off'}"
+    )
     notifier.send(
         plain_alert("Test alert from your Star Cineplex bot", "If you can read this, alerts will reach you here.", "🔔"),
         cfg,
         env,
     )
-    if notifier.pending:
+    if notifier.pending or notifier.email_pending or notifier.email_failed:
         return 1
     return 0
 
@@ -1061,15 +1291,15 @@ def cmd_telegram_setup(args) -> int:
     return cmd_test_notify(args)
 
 
-HIDDEN = sys.stdout is None  # started with pythonw (the startup task): no console
-
-
-def main(argv: list[str] | None = None) -> int:
-    if HIDDEN:  # no console, so log to a file
+def setup_output() -> None:
+    if sys.stdout is None or Path(sys.executable).stem.lower() == "pythonw":  # hidden: log to a file
         sys.stdout = sys.stderr = open(HERE / "cineplex_alert.log", "a", encoding="utf-8", buffering=1)
     elif hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
+
+def main(argv: list[str] | None = None) -> int:
+    setup_output()
     parser = argparse.ArgumentParser(description="Alerts you when Star Cineplex tickets go on sale.")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--once", action="store_true", help="run one check and exit")

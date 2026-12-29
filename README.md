@@ -1,10 +1,64 @@
 # Star Cineplex ticket alert
 
-Alerts you the moment tickets go on sale at [Star Cineplex](https://starcineplex.com) for the movies and branches you pick. Alerts arrive as a Windows notification and, if you set it up, a Telegram message with a direct link to seat selection for each show.
+Get a message the moment tickets go on sale at [Star Cineplex](https://starcineplex.com), with links straight to seat selection. Choose your movies, branches and show days.
 
-This started from [m4hi2/cineTicketAlert](https://github.com/m4hi2/cineTicketAlert). The API that project used (`cineplex-web-api.cineplexbd.com`) no longer exists: it now redirects to the new site. The new starcineplex.com loads its schedule from a public feed at `api.kichole.com`, and this bot reads that feed. It needs no login and no Star Cineplex account.
+## Get it
 
-It only alerts. It never books or pays for anything: you pick seats and pay on the site yourself.
+**On a phone, or any device with Telegram:** the bot isn't open to the public yet. Its link will be here.
+<!-- When your bot is running, replace the line above with:
+**On a phone, or any device with Telegram:** [**Open in Telegram**](https://t.me/YOUR_BOT) and tap **Start**.
+-->
+
+**On a Windows PC:** [**Download the ZIP**](https://github.com/AfifAtanu/star-cineplex-alert/archive/refs/heads/main.zip), right-click it and choose **Extract All**, then double-click **Install.cmd** in the new folder. Windows may warn that the file came from the internet.
+
+| | Telegram | Windows app |
+| --- | --- | --- |
+| Alerts arrive | On every device with your Telegram | On the PC, and by Telegram or email if you set them up |
+| Works when your PC is off | Yes | No |
+| Set up | Tap Start | Download and install |
+
+It only alerts. It never books or pays for anything: you pick seats and pay on the site yourself. This is an unofficial project, not connected to Star Cineplex.
+
+**Privacy.** The Telegram version keeps your chat id, your alert settings and your last 30 alerts. Send `/stop` to delete them.
+
+## The Windows app
+
+**Install.cmd** installs Python first if the PC doesn't have it. Put the folder where you want to keep it before installing, because the app runs from there. If you move it, run **Install.cmd** again. It also replaces any older copy.
+
+After that it checks in the background whenever you're logged in. Open **Star Cineplex Alert** from the Start menu or desktop to:
+
+- turn all alerts on or off
+- choose all movies or only some, including ones not listed yet
+- choose all branches or only some
+- choose any day, or only certain show days
+- choose which events alert you, and whether they arrive on this PC, on Telegram or by email (each has a Test button)
+- see what's on sale now by day, movie, location and hall, and hide locations you never go to
+- see the alerts already sent
+
+Changes save as you click. Closing the window keeps alerts running; **Quit** stops them until you open the app again or log in again. The window is only reachable from this PC.
+
+## Run the Telegram version for everyone
+
+One bot checks the schedule for everybody, and each person chooses their own alerts in Telegram. It runs on the free plans of [Vercel](https://vercel.com) and [Supabase](https://supabase.com), so there's no server to look after. Supabase stores everyone's settings and wakes the bot once a minute.
+
+1. **Make a new Telegram bot.** Open **@BotFather**, send `/newbot` and copy the token. Don't reuse the bot from your Windows app: two programs can't share one.
+2. **Make the database.** Create a Supabase project, open its SQL Editor and run [supabase/schema.sql](supabase/schema.sql).
+3. **Put the bot on Vercel.** Import this repository as a new project. Before you press Deploy, add these environment variables:
+
+   | Name | Value |
+   | --- | --- |
+   | `BOT_TOKEN` | The token from @BotFather |
+   | `SUPABASE_URL` | `https://YOUR-PROJECT.supabase.co` |
+   | `SUPABASE_KEY` | A **secret** key from Supabase, under Project Settings > API Keys |
+
+4. **Start the checks.** In [supabase/schedule.sql](supabase/schedule.sql), put your Vercel address in the last line, then run the file in Supabase. Within a minute the bot connects itself to Telegram and sets up its menu.
+5. **Open the bot and tap Start** before you share the link. The first person to start it is the one told if checks stop working, and can send `/people` to see how many use it.
+
+Every push to `main` updates the live bot. The bot token and the secret key belong only in Vercel, never in this repository.
+
+- **Is it checking?** Vercel shows each check under the project's Logs.
+- **Changed the address?** Run the last line of `schedule.sql` again with the new one.
+- **Free plan limits.** Vercel's free plan is for personal, non-commercial use and pauses a project that goes over its limits. Supabase pauses free projects it considers inactive; the check every minute should prevent that, but it isn't guaranteed.
 
 ## What you get alerted about
 
@@ -16,11 +70,13 @@ It only alerts. It never books or pays for anything: you pick seats and pay on t
 
 On its very first run the bot remembers everything already on sale and sends one "running" summary instead of a flood of alerts. After that, only new things trigger alerts.
 
-## Setup
+## Setup without the app
+
+Everything the Windows app does can also be done by hand.
 
 Needs Python 3.11 or newer and nothing else (no `pip install`).
 
-1. **Choose what to watch.** Edit [config.toml](config.toml). To see branch codes and every current movie:
+1. **Choose what to watch.** Copy [config.example.toml](config.example.toml) to `config.toml` and edit it. To see branch codes and every current movie:
 
    ```powershell
    python cineplex_alert.py --list
@@ -38,13 +94,19 @@ Needs Python 3.11 or newer and nothing else (no `pip install`).
 
    To alert friends too, add the bot to a Telegram group, send a message there, and run `--telegram-setup` again. It lists the group's chat id; put several ids in `.env`, separated by commas.
 
-3. **Test the alerts:**
+3. **Email (optional).** Alerts by email go through [Resend](https://resend.com), which is free for up to 100 emails a day.
+   1. Sign up at resend.com, then create an API key at [resend.com/api-keys](https://resend.com/api-keys) (it starts with `re_`).
+   2. In `.env`, paste the key after `RESEND_API_KEY=` and put your email address after `EMAIL_TO=`.
+
+   Until you verify a domain of your own in Resend, emails come from Resend's test sender (`onboarding@resend.dev`) and can only go to the address you signed up to Resend with. To email other people, verify a domain in Resend, set `EMAIL_FROM=Star Cineplex Alert <alerts@yourdomain.com>`, and list several addresses in `EMAIL_TO`, separated by commas. Check your spam folder for the first email.
+
+4. **Test the alerts:**
 
    ```powershell
    python cineplex_alert.py --test-notify
    ```
 
-4. **Start it** and leave the window open:
+5. **Start it** and leave the window open:
 
    ```powershell
    python cineplex_alert.py
@@ -52,7 +114,7 @@ Needs Python 3.11 or newer and nothing else (no `pip install`).
 
 Edits to `config.toml` apply on the next check, without a restart.
 
-## Changing alerts from Telegram
+## Changing the Windows app's alerts from Telegram
 
 Once Telegram is set up, message your bot to change what it watches. Changes take effect at once, and the bot replies with what's on sale now. It only answers the chat ids in `.env` and ignores everyone else.
 
@@ -65,6 +127,7 @@ Once Telegram is set up, message your bot to change what it watches. Changes tak
 | `/branch all` | Watch every branch |
 | `/unbranch BSC` | Remove a branch |
 | `/format 3D` | Only 3D (or `2D`, or `any`) |
+| `/pause`, `/resume` | Turn all alerts off or on |
 | `/movies` | What's on sale now and what's coming soon |
 | `/branches` | Branch codes |
 | `/help` | The command list |
@@ -75,13 +138,9 @@ These commands edit `config.toml`, so the file always shows the current settings
 
 The bot alerts only while it runs and the PC is awake. Only one copy runs at a time: a second copy exits with "already running".
 
-`install-startup.ps1` makes the bot start hidden every time you log in to Windows, and starts it right away. It's a Task Scheduler task named **Star Cineplex Alert**. It keeps running on battery and restarts itself if it crashes. Stop any copy running in a terminal first (Ctrl+C), then:
+`install-startup.ps1` (see [The Windows app](#the-windows-app)) sets up a Task Scheduler task named **Star Cineplex Alert** that starts the checker hidden every time you log in. It keeps running on battery and restarts itself if it crashes. Stop any copy running in a terminal first (Ctrl+C).
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File "D:\Aert for cineplex\install-startup.ps1"
-```
-
-The hidden copy writes its log to `cineplex_alert.log`. To manage it:
+The hidden copy writes its log to `cineplex_alert.log`. To manage it by hand:
 
 ```powershell
 Stop-ScheduledTask -TaskName 'Star Cineplex Alert'
@@ -95,20 +154,26 @@ Start-ScheduledTask -TaskName 'Star Cineplex Alert'
 Unregister-ScheduledTask -TaskName 'Star Cineplex Alert' -Confirm:$false
 ```
 
-Restart the task (stop, then start) after changing `cineplex_alert.py`. Changes to `config.toml` and `.env` are picked up automatically.
+Restart the task (stop, then start) after changing the `.py` files. Changes to `config.toml` and `.env` are picked up automatically.
 
 ## Files
 
 | File | What it is |
 | --- | --- |
-| `cineplex_alert.py` | The bot |
-| `config.toml` | What to watch, how often, which channels |
-| `.env` | Your Telegram token and chat id (private, created by you) |
+| `cineplex_app.py`, `app.html`, `app.ico` | The app: window, settings and background start |
+| `cineplex_alert.py` | The bot that does the checking |
+| `cineplex_cloud.py`, `api/`, `public/`, `vercel.json` | The Telegram version for everyone, on Vercel. It shows `app.html` inside Telegram |
+| `supabase/` | Its database, and the once-a-minute schedule |
+| `Install.cmd` | Double-click to install the Windows app |
+| `config.toml` | What to watch, how often, which channels (private, made from `config.example.toml`) |
+| `.env` | Your Telegram token, chat id and Resend key (private, created by you) |
 | `state.json` | What the bot has already seen (created automatically; delete it to start fresh) |
-| `install-startup.ps1` | Sets up the hidden start-at-login task |
+| `install-startup.ps1` | Installs the app: start at login, Start menu and desktop shortcuts |
 | `cineplex_alert.log` | Log of the hidden copy |
 
 ## How it works
+
+This started from [m4hi2/cineTicketAlert](https://github.com/m4hi2/cineTicketAlert). The API that project used no longer exists; this one reads the public feed behind the new starcineplex.com. It needs no login and no Star Cineplex account.
 
 Every `interval_seconds` (default 60) the bot fetches three JSON lists from `api.kichole.com`, about 40 KB in total with gzip:
 
@@ -117,5 +182,7 @@ Every `interval_seconds` (default 60) the bot fetches three JSON lists from `api
 - `/inventory/api/shows`: every show currently published, usually today and tomorrow
 
 A show counts as bookable when the site would sell it online: status "Selling", seats left, and before the online cutoff (60 minutes before start). For each watched movie the bot remembers the furthest day ever on sale (`latest_day` in `state.json`); a bookable show on a later day is a new ticket drop. Changing the watchlist resets this without alerting, since the "Watchlist updated" message already lists what's on sale.
+
+If you picked certain show days, each of those days alerts once when it opens, in whatever order they open.
 
 If Star Cineplex changes its site again, the bot starts logging "Check failed" and warns you after 10 failures in a row.
