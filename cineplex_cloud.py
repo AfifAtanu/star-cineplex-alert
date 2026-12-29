@@ -22,8 +22,10 @@ from __future__ import annotations
 import copy
 import hashlib
 import hmac
+import http.client
 import json
 import os
+import re
 import threading
 import time
 import urllib.error
@@ -106,6 +108,8 @@ def telegram(token: str, method: str, params: dict, timeout: float = 20):
             data = {}
         wait = (data.get("parameters") or {}).get("retry_after") or 0
         raise TelegramError(e.code, str(data.get("description") or ""), int(wait)) from None
+    except http.client.HTTPException as e:  # its text can hold the address, which has the token in it
+        raise OSError(f"Telegram connection problem ({type(e).__name__})") from None
 
 
 def signed_in(init_data: str, token: str, now: float) -> int:
@@ -637,5 +641,7 @@ def handler() -> type[Handler]:
     missing = [k for k, v in env.items() if not v]
     if missing:
         raise RuntimeError(f"Set {', '.join(missing)} in Vercel under Settings > Environment Variables, then redeploy.")
+    if not re.fullmatch(r"\d+:[A-Za-z0-9_-]{30,}", env["BOT_TOKEN"]):
+        raise RuntimeError("BOT_TOKEN isn't a valid bot token. Copy only the token from @BotFather, with nothing after it, save it in Vercel and redeploy.")
     Handler.service = Service(env["BOT_TOKEN"], Database(env["SUPABASE_URL"], env["SUPABASE_KEY"]))
     return Handler
